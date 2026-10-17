@@ -89,6 +89,27 @@ if (SKIP) {
 				fail(`unexpected observe result ${JSON.stringify(obs.returnValue)}`);
 			}
 
+			// Third cell: screenshot pipeline. Puppeteer ≥ 23 resolves binary captures as
+			// Uint8Array, so the worker must normalize before the PNG header probe,
+			// base64 conversion, and file write (all Buffer methods).
+			const { existsSync } = await import("node:fs");
+			const shot = await runInTab("smoke-tab", {
+				code: [
+					`const dest = await tab.screenshot();`,
+					`"shot:" + dest;`,
+				].join("\n"),
+				timeoutMs: 30_000,
+				cwd: process.cwd(),
+			});
+			const shotImages = shot.displays.filter(d => d.type === "image");
+			const shotDest = String(shot.returnValue || "").replace(/^shot:/, "");
+			console.log(`[smoke] screenshot returnValue=${JSON.stringify(shot.returnValue)} images=${shotImages.length}`);
+			if (shotImages.length === 1 && shotDest.startsWith("/") && existsSync(shotDest)) {
+				console.log("[smoke] OK: screenshot captured and written");
+			} else {
+				fail(`unexpected screenshot result ${JSON.stringify(shot.returnValue)} images=${shotImages.length}`);
+			}
+
 			const released = await releaseTab("smoke-tab", {});
 			if (browser.refCount !== 0 || getBrowsersMapForTest().size !== 0) {
 				fail(`owned browser not disposed after close (refCount=${browser.refCount}, browsers=${getBrowsersMapForTest().size})`);

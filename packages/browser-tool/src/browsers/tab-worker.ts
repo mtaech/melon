@@ -701,8 +701,12 @@ export class WorkerCore {
 			if (this.#prefs.activateForScreenshot) {
 				await Promise.race([page.bringToFront(), new Promise(resolve => setTimeout(resolve, 2_000))]);
 			}
-			const capture = handle ? handle.screenshot({ encoding: "binary", fullPage: false }) : page.screenshot({ encoding: "binary", fullPage: opts.fullPage ?? false });
-			const buffer = (await withTimeout(capture, timeoutMs, `tab.screenshot timed out after ${timeoutMs}ms`, active.signal)) as Buffer;
+			const capture = handle ? handle.screenshot({ fullPage: false }) : page.screenshot({ fullPage: opts.fullPage ?? false });
+			// Puppeteer ≥ 23 resolves binary screenshots as Uint8Array, not Buffer. Normalize
+			// before the PNG header probe / base64 conversion / file write, which all assume
+			// Buffer methods (`readUInt32BE`, `toString("base64")`).
+			const captured = await withTimeout(capture, timeoutMs, `tab.screenshot timed out after ${timeoutMs}ms`, active.signal);
+			const buffer = Buffer.from(captured);
 			const mimeType = "image/png";
 			const dims = await imageDimensions(buffer);
 			const destDir = session.browserScreenshotDir ?? os.tmpdir();
