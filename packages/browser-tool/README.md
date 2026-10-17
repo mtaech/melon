@@ -13,7 +13,8 @@ DSH（DeepSeek Harness）浏览器工具包：在 Agent 会话中驱动 Chromium
   - 作用域：`page`、`browser`、`tab`（完整 Tab API：goto/observe/ariaSnapshot/screenshot/extract/click/type/fill/press/scroll/drag/waitFor*/evaluate/select/uploadFile/ref…）、`display`、`print`、`console`、`assert`、`wait`、`sleep`；
   - 输出：文本流 + 图片内容块（截图自动 resize 至模型像素预算）+ JSON 返回值；
   - `read/write/env/tree/tool/agent/parallel/pipeline/phase/log/budget` 等 omp 专属 helper 明确报错；
-  - op 级超时低于 cell 预算（`OP_DEADLINE_SLACK_MS=1000`），超时走 tab worker recycle 或强制回收。
+  - op 级超时低于 cell 预算（`OP_DEADLINE_SLACK_MS=1000`），超时走 tab worker recycle 或强制回收；
+  - **run 作用域隔离**：同一个 tab 的所有 run cell 共享一个长生命周期 worker 和一个 `page`，但 cell 里注册的 `page.on/once/addListener/…` 只活到本次 run 结束——结束时被精确摘除，回调同步抛错或返回 rejected promise 都只记 warn 并写进 run 输出，不会逃逸成进程级 uncaughtException；需要跨 run 自动处理 JS 对话框（如 `beforeunload`）时用 `open` 的 `dialogs:"accept"|"dismiss"`，不要依赖上一条 cell 残留的监听器。
 - **close** — 关闭标签页，可 `kill` 一并结束自己拥有的浏览器。
   - 自己拥有（headless/spawned）的浏览器在最后一个标签页关闭后自动回收进程；connected/relay 只 disconnect 不关闭（`kill` 对它们也无效，绝不杀用户自己的浏览器）。
   - **收尾时最后关闭应带 `kill: true`**：工具描述与 `kill` 参数说明都会要求 agent 在结束浏览器工作时这么做，且 `close` 的返回消息会明确告诉 agent 浏览器是否仍存活（其他标签页还持有）或已随本标签终止，形成即时提示，避免遗留 headless Chromium 进程。
@@ -33,6 +34,7 @@ src/
     tab-supervisor.ts      标签生命周期与 tab worker 编排
     tab-worker.ts          Tab API 实现（页面侧）
     runtime.ts             单元运行时（尾表达式返回、display/print）
+    run-listeners.ts       run 作用域监听器隔离 + dialog 幂等收尾（handled 即跳过）
     aria/aria-snapshot.ts  aria 快照与 ref 选择器
     final-expr.ts          Babel 末表达式注入（移植 omp returnFinalExpression）
   relay/                  Browser Relay

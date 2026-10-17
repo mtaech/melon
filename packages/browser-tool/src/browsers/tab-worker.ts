@@ -32,6 +32,13 @@ import {
 import { extractReadableFromHtml, type ReadableFormat } from "./readable.js";
 import { cloneSafe, RunOutput } from "./run-output.js";
 import { createConsole, createDisplay, createPrint, runJsCode, type RunScope } from "./runtime.js";
+import {
+	type DialogLike,
+	installRunListenerIsolation,
+	isDialogAlreadyHandled,
+	type RunListenerIsolation,
+	settleDialog,
+} from "./run-listeners.js";
 import type {
 	ImageContent,
 	Observation,
@@ -434,10 +441,21 @@ export class WorkerCore {
 	async #installDialogHandler(policy: DialogPolicy): Promise<void> {
 		if (!this.#page) return;
 		const handler = async (dialog: Dialog): Promise<void> => {
-			this.#openDialog = { type: dialog.type(), message: dialog.message() };
 			try {
-				if (policy === "accept") await dialog.accept();
-				else await dialog.dismiss();
+				// A stale listener (or another tool) may have handled this dialog
+				// already; calling accept()/dismiss() again would trip puppeteer's
+				// assertion and the rejection would escape event dispatch as a fatal
+				// process-level uncaughtException.
+				if (isDialogAlreadyHandled(dialog)) return;
+				this.#openDialog = { type: dialog.type(), message: dialog.message() };
+				const outcome = await settleDialog(dialog as unknown as DialogLike, policy);
+				if (outcome.status === "failed") {
+					const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+					this.#warn(`Browser dialog ${policy} failed; the page may stay blocked`, { error: message });
+				}
+			} catch (error) {
+				// This handler is installed outside run isolation; it must never throw.
+				this.#warn("Browser dialog handler failed", { error: error instanceof Error ? error.message : String(error) });
 			} finally {
 				this.#openDialog = null;
 			}
@@ -460,6 +478,7 @@ export class WorkerCore {
 		const active: ActiveRun = { id: msg.id, ac, signal, output, screenshots, pendingTools: new Map(), inflight: new Map(), opCounter: 0 };
 		this.#active = active;
 		let returnValue: unknown;
+		let listenerIsolation: RunListenerIsolation | null = null;
 		try {
 			throwIfAborted(signal);
 			if (!this.#page) throw new ToolError("Tab worker is not initialized");
@@ -512,6 +531,19 @@ export class WorkerCore {
 			};
 			if (signal.aborted) onCancel();
 			else signal.addEventListener("abort", onCancel, { once: true });
+			// Run-cell listeners live only for this run: on/once/… registered from
+			// here on are wrapped (so a throwing callback cannot escape) and removed
+			// in the finally block, so a later run cannot double-handle a dialog on
+			// the same page and crash the host.
+			listenerIsolation = installRunListenerIsolation(page, (event, error) => {
+				const message = error instanceof Error ? error.message : String(error);
+				output.pushText(`[dsh-browser-tool] page listener ${JSON.stringify(String(event))} threw; error suppressed: ${message}\n`);
+				this.#warn(`Browser run listener for ${JSON.stringify(String(event))} threw; error suppressed`, {
+					event: String(event),
+					error: message,
+					stack: error instanceof Error ? error.stack : undefined,
+				});
+			});
 			returnValue = await runJsCode(msg.code, scope, { name: msg.name, hooks });
 		} catch (error) {
 			this.#transport.send({
@@ -522,6 +554,7 @@ export class WorkerCore {
 			});
 			return;
 		} finally {
+			listenerIsolation?.dispose();
 			this.#active = null;
 			ac.abort();
 		}
@@ -574,6 +607,15 @@ export class WorkerCore {
 
 	#log(level: "debug" | "warn" | "error", msg: string, meta?: Record<string, unknown>): void {
 		this.#transport.send({ type: "log", level, msg, meta });
+	}
+
+	/** Warning that can never throw (used from callbacks where a throw would be fatal). */
+	#warn(msg: string, meta?: Record<string, unknown>): void {
+		try {
+			this.#log("warn", msg, meta);
+		} catch {
+			// The transport is already closed; nothing left to report to.
+		}
 	}
 
 	// -------------------------------------------------------------------------
