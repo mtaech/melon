@@ -1,9 +1,14 @@
 /**
  * Screenshot recompression pipeline. Ported from oh-my-pi `image-resize.ts`
- * with `Bun.Image` replaced by `sharp` (hard dependency; falls back to the
- * original bytes if the native module fails to load at runtime).
+ * with `Bun.Image` replaced by Sharp.
+ *
+ * The bytes are never compressed in this process when that process is Electron
+ * on Linux; `image-raster.ts` decides where the encode ladder runs, and the
+ * header probe, the fast path, and the target geometry below stay request-local
+ * because they touch no native code.
+ * @module
  */
-import sharpModule from "sharp";
+import { encodeWithSharp, sharpLoadState } from "./image-raster.js";
 
 export interface ImageResizeOptions {
 	maxWidth?: number;
@@ -126,35 +131,6 @@ function isWebPExcluded(): boolean {
 	return v === "1" || v === "true";
 }
 
-function pickSmallest(...candidates: Array<{ buffer: Uint8Array; mimeType: string }>): {
-	buffer: Uint8Array;
-	mimeType: string;
-} {
-	return candidates.reduce((best, c) => (c.buffer.length < best.buffer.length ? c : best));
-}
-
-type SharpFactory = (input?: Buffer | string, options?: import("sharp").SharpOptions) => import("sharp").Sharp;
-
-let sharpAvailable: boolean | undefined;
-async function loadSharp(): Promise<SharpFactory | null> {
-	if (sharpAvailable === false) return null;
-	try {
-		const mod = (await import("sharp")) as { default?: SharpFactory } & Record<string, unknown>;
-		const factory = mod.default ?? (mod as unknown as SharpFactory);
-		sharpAvailable = true;
-		return factory;
-	} catch {
-		sharpAvailable = false;
-		logFallback();
-		return null;
-	}
-}
-function logFallback(): void {
-	// No logger import here to keep the module dependency-free; safeJsonStringify
-	// is trivially available.
-	console.error("[browser-tool:info] sharp unavailable; screenshots pass through un-resized");
-}
-
 /**
  * Resize and recompress an image to fit within the specified max dimensions and
  * file size: metadata probe → resize → PNG/JPEG(+WebP) smallest → quality
@@ -224,63 +200,32 @@ export async function resizeImage(
 		targetHeight = Math.min(opts.maxHeight, Math.max(minDimension, targetHeight));
 	}
 
-	const sharp = await loadSharp();
-	if (!sharp) {
+	// The ladder itself runs where Sharp may load: here, or in the plain-Node
+	// worker this process falls back to under Electron on Linux.
+	const encoded = await encodeWithSharp({
+		source: inputBuffer,
+		sourceMime,
+		targetWidth,
+		targetHeight,
+		maxBytes: opts.maxBytes,
+		jpegQuality: opts.jpegQuality,
+		excludeWebP: opts.excludeWebP,
+	});
+	if (!encoded) {
 		// No encoder available: hand back the original bytes (flagged).
 		return passthrough(inputBuffer, sourceMime, img.data, true);
 	}
 
-	const encode = async (width: number, height: number, quality: number, fmt: "png" | "jpeg" | "webp"): Promise<{ buffer: Uint8Array; mimeType: string } | null> => {
-		try {
-			const pipe = sharp(inputBuffer, { failOn: "none" })
-				.resize(width, height, { fit: "fill" })
-				.removeAlpha();
-			let out: Buffer;
-			if (fmt === "png") out = await pipe.png({ palette: true, quality }).toBuffer();
-			else if (fmt === "jpeg") out = await pipe.jpeg({ quality, mozjpeg: true }).toBuffer();
-			else out = await pipe.webp({ quality }).toBuffer();
-			return { buffer: out, mimeType: `image/${fmt}` };
-		} catch {
-			return null;
-		}
-	};
-
-	const candidates: Array<{ buffer: Uint8Array; mimeType: string }> = [];
-	const formats: Array<"png" | "jpeg" | "webp"> = opts.excludeWebP ? ["png", "jpeg"] : ["png", "jpeg", "webp"];
-	for (const fmt of formats) {
-		const enc = await encode(targetWidth, targetHeight, opts.jpegQuality, fmt);
-		if (enc) candidates.push(enc);
-	}
-	let best = pickSmallest(...(candidates.length > 0 ? candidates : [{ buffer: inputBuffer, mimeType: sourceMime }]));
-
-	// Quality ladder then dimension ladder while still over budget.
-	if (best.buffer.length > opts.maxBytes) {
-		for (const quality of [opts.jpegQuality - 10, opts.jpegQuality - 20, opts.jpegQuality - 30]) {
-			if (quality <= 10) break;
-			const enc = await encode(targetWidth, targetHeight, Math.max(10, quality), "jpeg");
-			if (enc && enc.buffer.length < best.buffer.length) best = enc;
-		}
-	}
-	if (best.buffer.length > opts.maxBytes && targetWidth > 480) {
-		const scale = Math.max(0.5, Math.sqrt(opts.maxBytes / best.buffer.length));
-		const w = Math.max(480, Math.round(targetWidth * scale));
-		const h = Math.max(320, Math.round(targetHeight * scale));
-		for (const quality of [opts.jpegQuality, opts.jpegQuality - 20]) {
-			const enc = await encode(w, h, quality, "jpeg");
-			if (enc && enc.buffer.length < best.buffer.length) best = enc;
-		}
-	}
-
 	return {
-		buffer: best.buffer,
-		mimeType: best.mimeType,
+		buffer: encoded.buffer,
+		mimeType: encoded.mimeType,
 		originalWidth,
 		originalHeight,
 		width: targetWidth,
 		height: targetHeight,
 		wasResized: true,
 		get data() {
-			return Uint8ArrayToBase64(best.buffer);
+			return Uint8ArrayToBase64(encoded.buffer);
 		},
 	};
 }
@@ -305,7 +250,13 @@ function Uint8ArrayToBase64(buffer: Uint8Array): string {
 	return Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString("base64");
 }
 
-/** Read-only reference count helper for tests. */
+/**
+ * Read-only loader state for tests.
+ *
+ * This reports the *in-process* Sharp loader only: under Electron on Linux the
+ * encode ladder runs in the worker process, so this process never attempts the
+ * import and the state stays undefined however many screenshots succeed.
+ */
 export function _sharpAvailableForTest(): boolean | undefined {
-	return sharpAvailable;
+	return sharpLoadState();
 }

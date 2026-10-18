@@ -104,6 +104,7 @@ browser action:"close"   name:"wiki"
 | `DSH_BROWSER_CDP_URL` | 默认 connected 目标 |
 | `DSH_BROWSER_SCREENSHOT_DIR` | 截图落盘目录 |
 | `DSH_BROWSER_NO_WEBP` | 1 时模型副本用 PNG |
+| `DSH_BROWSER_NODE` | 跑 `sharp` 的普通 Node 可执行文件；缺省按 `DSH_PRIMARY_RUNTIME` + `dependencies/node/bin/node` 推导 |
 | `DSH_BROWSER_INSTALL_CHROME` | 0 不自动下载 Chromium |
 | `DSH_BROWSER_REMIND_AGENT` | 0 关闭回合结束的"仍有标签未关"回灌提示 |
 | `DSH_BROWSER_DONOR_CACHE` | 额外的 Chromium 复用来源（`@puppeteer/browsers` 缓存目录） |
@@ -124,6 +125,27 @@ browser action:"close"   name:"wiki"
 
 Playwright 的缓存（`chromium-<revision>`）不在支持范围：它的 revision 编号无法映射到 Chrome for Testing 的 buildId。
 
+## Electron（桌面壳）下为什么把 sharp 放子进程
+
+Sharp 的 Linux 预编译 libvips 静态链接了一份 GLib，而 Electron 的 Linux 二进制链接系统 GLib 并把符号泄漏进进程空间，两者撞名后进程内第一次碰图片就 SIGABRT（[electron#46323](https://github.com/electron/electron/issues/46323)）。本包因此在 `process.versions.electron` 存在且平台为 linux 时不在自身进程加载 sharp，改为用普通 Node 起一个 worker 子进程跑整条编码阶梯（帧协议见 `src/browsers/image-worker-protocol.ts`）；其它运行时——包括 macOS / Windows 的 Electron——仍在进程内编码，不多起进程。
+
+顺带说明：**升级 sharp 替代不了这个子进程**。本机实测（Electron 44.7.0 / 43.3.0 Linux）：0.33.5 的图片操作 28/28 次直接 SIGABRT；0.34.5 的编码路径在 `ELECTRON_RUN_AS_NODE=1` 下能跑通，但**同一版本同一份 glib，`metadata()` 在该形态下 8/8 次 SIGSEGV**（GUI 形态反而通过，即结果依赖宿主 loader 状态），0.35.5 也仍然崩，并且 sharp 自己会打印 `[SharpElectronLinux] Warning: Binaries provided by Electron for use on Linux may be incompatible with sharp`。上游 [electron#46323](https://github.com/electron/electron/issues/46323) 至今 open，sharp 官方安装文档明写 Electron Linux 不兼容。所以这里不碰 sharp 版本，只把进程切开；本包的编码路径也从不调用 `metadata()`（尺寸靠纯 JS 头部探测），子进程里只做编码。
+
+worker 用的 Node 按顺序取第一个真实存在的可执行文件；一个都找不到时只警告一次并原图透传，截图本身不会失败：
+
+1. `DSH_BROWSER_NODE`；
+2. `$DSH_PRIMARY_RUNTIME/dependencies/node/bin/node`（桌面壳会设置它）；
+3. `$DSH_BUNDLED_PRIMARY_RUNTIME/dependencies/node/bin/node`。
+
+回归检查：普通 Node 下验证进程内路径不回归，Electron 下验证已切到子进程（修复前这一步必崩，退出码 134）：
+
+```bash
+npm run check:image-worker
+ELECTRON_RUN_AS_NODE=1 DSH_PRIMARY_RUNTIME=/path/to/primary-runtime /path/to/electron scripts/image-worker-check.mjs
+```
+
+注意 `smoke` 的截图（1280x960、约 10KB）会命中 `image.ts` 的快速路径，**并不经过编码**，所以它不能当作编码链路的证据；编码链路的证据由上面的 `check:image-worker` 提供，它直接在 Electron 进程里跑一次真实编码并断言宿主进程没有映射 libvips。
+
 ## 开发
 
 ```bash
@@ -131,6 +153,7 @@ npm run check      # tsc --noEmit
 npm run build      # tsc + 资产拷贝（src/assets → lib/assets）
 bun test           # 单元测试（util/kind/aria/run-output/runtime/bridge/relay-server）
 npm run smoke      # 构建后用真实 headless Chromium 全链路冒烟
+npm run check:image-worker   # 构建后验证截图编码路径（Electron 下验证已切子进程）
 npm run relay -- serve --port 9224
 ```
 
@@ -139,7 +162,7 @@ npm run relay -- serve --port 9224
 - 以独立包交付，作为 profile bundle 挂载（宿主 Builtin 无法 import npm 包）；
 - 去掉 omp 专属 helper（read/write/env/…），保留浏览器面，调用即报清晰错误；
 - stealth 仅保留无侵入部分（`evaluateOnNewDocument` 脚本 + UA 覆盖），不套 omp 反检测 patch；
-- 截图模型副本经 `sharp` 实现（Bun.Image 移除）；
+- 截图模型副本经 `sharp` 实现（Bun.Image 移除），Electron Linux 下改由普通 Node 子进程执行（见上文）；
 - final-expression 注入用 `@babel/parser`（无 AST 不引入 babel 全家桶）。
 
 ## 许可
