@@ -1,7 +1,7 @@
 {
 	"name": "dsh-model-select-plus",
-	"version": "0.1.7",
-	"description": "A richer model-selection popup for DeepSeek Harness: provider-grouped models with descriptions, inline reasoning-effort chips, search and pinned favorites — replaces the composer's default ModelSelect.",
+	"version": "0.2.1",
+	"description": "A calmer model-selection popup for DeepSeek Harness: provider-grouped rows at the native 34px rhythm, an inline description and reasoning-effort control on the current model, search and pinned favorites, replacing the composer's default ModelSelect.",
 	"type": "module",
 	"main": "lib/host.js",
 	"types": "lib/host.d.ts",
