@@ -51,6 +51,7 @@ const DSH_PKGS = {
 const PACKAGES = {
   "ast-edit-tool": ["cordis", "schemastery", "dsh-tools"],
   "browser-tool": ["cordis", "schemastery", "dsh-tools", "dsh-attachment", "dsh-llm", "dsh-session", "dsh-util-values"],
+  "image-tool": ["cordis", "schemastery", "dsh-tools", "dsh-attachment", "dsh-llm"],
   "plugin-dashboard": ["cordis", "dsh-host-webserver", "dsh-subprocess", "dsh-client-ui-settings", "dsh-client-ui-slots", "dsh-client-ui-theme", "dsh-client-locale", "dsh-client-ui-renderer", "dsh-api-remotes"],
   "skin-material-you": ["cordis", "dsh-client-ui-theme"],
 };

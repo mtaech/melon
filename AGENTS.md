@@ -4,9 +4,9 @@
 
 ## 一个仓库，三种构建方式
 
-五个包，构建方式并不统一，别假设都是 `tsc`。**先看目标包的 `package.json` 的 `scripts`，按它来。**
+九个包，构建方式并不统一，别假设都是 `tsc`。**先看目标包的 `package.json` 的 `scripts`，按它来。**
 
-- **tsc 系**（`src/*.ts`，有 `tsconfig.json`）：`ast-edit-tool`、`browser-tool`（`build` 后再 `copy-assets`）、`plugin-dashboard`（`build` 后再 `build-client` 产出 `lib/client.cjs`）。
+- **tsc 系**（`src/*.ts`，有 `tsconfig.json`）：`ast-edit-tool`、`browser-tool`（`build` 后再 `copy-assets`）、`image-tool`、`plugin-dashboard`（`build` 后再 `build-client` 产出 `lib/client.cjs`）。
 - **esbuild 系**（`src/*.js`，无 `tsconfig.json`）：`model-select-plus`、`skin-material-you`，走 `node build.mjs`，直接拼 `window.__ModuleLoader__.load({ id, factory })`。
 
 ## `lib/` 是构建产物，不是源码

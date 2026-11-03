@@ -1,0 +1,10 @@
+# dsh-image-tool bundle layer: register the `generate_image` tool on the host
+# tools registry so every session composed under this profile can generate
+# images through an OpenAI-compatible images API.
+#
+# API key and endpoint come from configuration or environment (see README);
+# a profile-level `- id: dsh-image-tool` entry in its own cordis.patch.yml
+# overrides them.
+- insert:
+    - id: dsh-image-tool
+      name: dsh-image-tool
