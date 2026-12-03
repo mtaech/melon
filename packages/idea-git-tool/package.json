@@ -1,0 +1,98 @@
+{
+	"name": "dsh-idea-git-tool",
+	"version": "0.2.6",
+	"description": "Branch and worktree awareness for DeepSeek Harness: the branch name on every Session row, picking an existing worktree on a new Session, and switching worktree from the checkout row's menu.",
+	"type": "module",
+	"main": "lib/host.js",
+	"types": "lib/host.d.ts",
+	"exports": {
+		".": {
+			"types": "./lib/host.d.ts",
+			"default": "./lib/host.js"
+		},
+		"./client": "./lib/client.cjs",
+		"./cordis.patch.yml": "./cordis.patch.yml",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"lib",
+		"src",
+		"cordis.patch.yml",
+		"README.md",
+		"LICENSE"
+	],
+	"dsh": {
+		"bundle": {
+			"patch": "./cordis.patch.yml"
+		},
+		"client": {
+			"inject": [
+				"@deepseek-ai/dsh-client-ui-renderer",
+				"@deepseek-ai/dsh-client-ui-slots",
+				"@deepseek-ai/dsh-client-ui-session",
+				"@deepseek-ai/dsh-client-ui-context-menu",
+				"@deepseek-ai/dsh-client-ui-sidebar-right"
+			],
+			"platform": "web"
+		}
+	},
+	"license": "MIT",
+	"author": "画野 (mtaech)",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mtaech/melon.git",
+		"directory": "packages/idea-git-tool"
+	},
+	"homepage": "https://github.com/mtaech/melon/tree/main/packages/idea-git-tool#readme",
+	"bugs": {
+		"url": "https://github.com/mtaech/melon/issues"
+	},
+	"keywords": [
+		"dsh",
+		"dsh-plugin",
+		"git",
+		"worktree",
+		"branch"
+	],
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
+	"scripts": {
+		"build": "node build.mjs",
+		"test": "bun test",
+		"smoke": "pnpm run build && node scripts/smoke.mjs",
+		"prepublishOnly": "pnpm run build"
+	},
+	"devDependencies": {
+		"esbuild": "catalog:"
+	},
+	"peerDependencies": {
+		"@deepseek-ai/cordis": "catalog:",
+		"@deepseek-ai/dsh-host-webserver": "catalog:",
+		"@deepseek-ai/dsh-client-ui-renderer": "catalog:",
+		"@deepseek-ai/dsh-client-ui-slots": "catalog:",
+		"react": "catalog:",
+		"react-dom": "catalog:"
+	},
+	"peerDependenciesMeta": {
+		"@deepseek-ai/cordis": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-host-webserver": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-client-ui-renderer": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-client-ui-slots": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
+		},
+		"react-dom": {
+			"optional": true
+		}
+	}
+}
